@@ -2,6 +2,9 @@ const T = window.__TAURI__;
 const invoke = (c, a) => T.core.invoke(c, a);
 const $ = s => document.querySelector(s);
 const win = T.window.getCurrentWindow();
+navigator.userAgentData?.getHighEntropyValues(["platformVersion"]).then(v => {
+  if (parseInt(v.platformVersion) < 13) document.documentElement.classList.add("legacy");
+});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const ICON = {
   mic: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="7" y="2.5" width="6" height="10" rx="3"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5"/></svg>`,
@@ -89,7 +92,7 @@ $("#rmdata").addEventListener("click", e => e.currentTarget.classList.toggle("se
 $("#launch").addEventListener("click", e => e.currentTarget.classList.toggle("sel"));
 
 // ---- running ----
-let lastAction;
+let lastAction, lastWarn = null, compatTried = false;
 async function run(action) {
   lastAction = action;
   $("#run-title").textContent = action === "install" ? (info.existing ? "Обновляю" : "Устанавливаю") : "Удаляю";
@@ -109,6 +112,7 @@ async function run(action) {
     if (!p.done) return;
     clearInterval(t);
     if (p.error) { $("#err").textContent = p.error; go("p-err"); return; }
+    lastWarn = p.warn;
     setTimeout(() => showDone(action), 350);
   }, 120);
 }
@@ -120,6 +124,15 @@ function showDone(action) {
     $("#done-text").textContent = (on.length ? `Шумодав встроен в ${on.join(" и ")}. ` : "Встроить шумодав в микрофон можно в приложении, раздел «Микрофоны». ")
       + "Иконка приложения появится в трее рядом с часами.";
     $("#launch").style.display = "";
+    const wb = $("#warnbox");
+    wb.style.display = lastWarn === "not-loaded" ? "" : "none";
+    if (lastWarn === "not-loaded") {
+      $("#done-title").textContent = "Установлено, но есть нюанс";
+      if (compatTried) {
+        $("#warn-text").textContent = "Не помогло: Windows всё равно не загружает шумодав. Посмотрите журнал (в приложении: Настройки → Журнал драйвера) и напишите нам на GitHub.";
+        $("#compat").style.display = "none";
+      }
+    }
   } else {
     $("#done-title").textContent = "Удалено";
     $("#done-text").textContent = "Микрофоны работают как раньше. Спасибо, что попробовали DPDFNet Denoiser.";
@@ -128,6 +141,21 @@ function showDone(action) {
   go("p-done");
 }
 $("#finish").addEventListener("click", () => invoke("finish", { launch: lastAction === "install" && $("#launch").classList.contains("sel") }));
+$("#compat").addEventListener("click", async () => {
+  compatTried = true;
+  $("#run-title").textContent = "Включаю совместимость";
+  $("#pct").textContent = "0"; $("#bar").style.width = "0"; $("#step").textContent = "…";
+  go("p-run");
+  await invoke("start_compat", { mics: info.mics.map(m => ({ id: m.id, composite: m.composite, want: !!m.want, installed: m.installed })) });
+  const t = setInterval(async () => {
+    const p = await invoke("progress");
+    $("#pct").textContent = p.pct; $("#bar").style.width = p.pct + "%"; $("#step").textContent = p.text;
+    if (!p.done) return;
+    clearInterval(t);
+    lastWarn = p.error ? "not-loaded" : p.warn;
+    showDone("install");
+  }, 120);
+});
 $("#retry").addEventListener("click", () => go(lastAction === "install" ? "p-opts" : "p-confirm"));
 
 // ---- window chrome ----

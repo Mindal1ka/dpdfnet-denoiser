@@ -99,6 +99,11 @@
       <div class="big-ic ok pop"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="tick" d="M5 12.5 10 17.5 19 7"/></svg></div>
       <h1 id="done-title">Готово</h1>
       <p class="lead" id="done-text"></p>
+      <div class="card warnbox" id="warnbox" style="display:none">
+        <b>Windows не загрузила шумодав в микрофон</b>
+        <p id="warn-text">Похоже, аудиослужба этой системы пускает только эффекты с цифровой подписью, а у шумодава её пока нет. Можно разрешить неподписанные эффекты: это параметр Windows DisableProtectedAudioDG, он немного ослабляет защиту аудиослужбы. Понадобится ещё один запрос прав администратора.</p>
+        <div class="row"><button class="btn primary" id="compat">Разрешить и проверить</button></div>
+      </div>
       <div class="checkline sel" id="launch"><div class="check"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.5 6.2 5 8.5l4.5-5"/></svg></div><b>Запустить DPDFNet Denoiser</b></div>
     </div>
     <div class="foot"><button class="btn primary" id="finish">Закрыть</button></div>

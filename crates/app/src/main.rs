@@ -5,6 +5,7 @@
 mod devices;
 mod engine_ctl;
 mod settings;
+mod webview2;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -556,6 +557,9 @@ fn single_instance() -> bool {
 
 fn main() {
     if !single_instance() {
+        return;
+    }
+    if !webview2::ensure("Для окна шумодава") {
         return;
     }
     let tray_only = std::env::args().any(|a| a == "--tray");

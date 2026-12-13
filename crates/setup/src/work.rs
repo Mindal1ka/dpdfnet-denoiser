@@ -34,6 +34,11 @@ pub struct Job {
 struct Progress(std::fs::File);
 
 impl Progress {
+    fn warn(&mut self, what: &str) {
+        let _ = writeln!(self.0, "WARN\t{what}");
+        let _ = self.0.flush();
+    }
+
     fn say(&mut self, pct: u32, text: &str) {
         let _ = writeln!(self.0, "{pct}\t{text}");
         let _ = self.0.flush();
@@ -49,6 +54,7 @@ pub fn elevated(action: &str, job: &str, progress: &str) -> i32 {
         .and_then(|job| match action {
             "install" => install(&job, &mut p),
             "uninstall" => uninstall(&job, &mut p),
+            "compat" => compat(&job, &mut p),
             _ => Err(format!("unknown action {action}")),
         });
     match r {
@@ -192,6 +198,46 @@ fn install(job: &Job, p: &mut Progress) -> Result<(), String> {
 
     p.say(94, "Перезапускаю звук Windows");
     apo_ctl(&dir, &["restart-audio"]).map_err(|e| format!("перезапуск звука: {e}"))?;
+    if let Some(m) = job.mics.iter().find(|m| m.want) {
+        p.say(97, "Проверяю, что Windows подхватила шумодав");
+        if verify_loaded(&dir, &m.id) == Some(false) {
+            p.warn("not-loaded");
+        }
+    }
+    p.say(100, "Готово");
+    Ok(())
+}
+
+const APO_LOG: &str = r"C:\ProgramData\Denoiser\apo.log";
+
+/// Opens the microphone for a second and looks for the APO in its log. None when that test
+/// itself could not run (mic busy, privacy settings), so nothing can be said.
+fn verify_loaded(dir: &Path, endpoint: &str) -> Option<bool> {
+    let before = std::fs::metadata(APO_LOG).map(|m| m.len()).unwrap_or(0);
+    apo_ctl(dir, &["capture", "--endpoint", endpoint, "--secs", "1"]).ok()?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let log = std::fs::read(APO_LOG).unwrap_or_default();
+    let new = String::from_utf8_lossy(log.get(before as usize..).unwrap_or(&[])).to_string();
+    Some(new.contains("Initialize") || new.contains("DllGetClassObject"))
+}
+
+/// Some systems only let signed effects into the audio engine. With the user's consent, lift
+/// that (HKLM\...\Audio\DisableProtectedAudioDG = 1) and test again.
+fn compat(job: &Job, p: &mut Progress) -> Result<(), String> {
+    let dir = PathBuf::from(&job.path);
+    if !dir.join(MARKER).exists() {
+        return Err(format!("{} не похожа на папку программы", dir.display()));
+    }
+    p.say(20, "Разрешаю неподписанные эффекты");
+    apo_ctl(&dir, &["protected-dg", "on"]).map_err(|e| format!("параметр аудиослужбы: {e}"))?;
+    p.say(50, "Перезапускаю звук Windows");
+    apo_ctl(&dir, &["restart-audio"]).map_err(|e| format!("перезапуск звука: {e}"))?;
+    if let Some(m) = job.mics.iter().find(|m| m.want) {
+        p.say(80, "Проверяю ещё раз");
+        if verify_loaded(&dir, &m.id) == Some(false) {
+            p.warn("not-loaded");
+        }
+    }
     p.say(100, "Готово");
     Ok(())
 }

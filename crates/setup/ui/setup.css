@@ -23,9 +23,11 @@
     --text: #f3f3f6; --text-2: #b4b4bf; --text-3: #83838f;
     --card: rgba(255, 255, 255, 0.06); --card-2: rgba(255, 255, 255, 0.035);
     --stroke: rgba(255, 255, 255, 0.08); --track: rgba(255, 255, 255, 0.12); --hi: rgba(255, 255, 255, 0.04);
-    --ok: #3ccf7f; --warn: #f0b440; --bad: #ff6b6e; --tint: rgba(28, 28, 34, 0.6);
+    --ok: #3ccf7f; --warn: #f0b440; --bad: #ff6b6e; --tint: rgba(28, 28, 34, 0.6); --solid: #202024;
   }
 }
+:root { --solid-l: #f3f3f6; }
+html.legacy body { background: var(--solid, var(--solid-l)); }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -210,4 +212,7 @@ h1 { font: 600 27px/1.2 var(--display); margin: 0 0 8px; letter-spacing: -.015em
 .checkline .check { cursor: pointer; }
 .checkline.sel .check { background: var(--accent); border-color: var(--accent); color: #fff; }
 .checkline.sel .check svg { opacity: 1; transform: none; }
+.warnbox { border-color: color-mix(in srgb, var(--warn) 55%, transparent); margin: 0 0 8px; max-width: 470px; }
+.warnbox b { color: var(--warn); }
+.warnbox p { margin: 6px 0 10px; font-size: 12.5px; color: var(--text-2); }
 .err-text { color: var(--text-2); max-width: 430px; word-break: break-word; }

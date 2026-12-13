@@ -12,6 +12,8 @@ mod payload;
 #[allow(dead_code)]
 mod reg;
 mod sys;
+#[path = "../../app/src/webview2.rs"]
+mod webview2;
 mod work;
 
 use std::path::{Path, PathBuf};
@@ -30,6 +32,8 @@ struct Progress {
     text: String,
     done: bool,
     error: Option<String>,
+    /// "not-loaded": installed, but Windows did not load the effect into the microphone
+    warn: Option<String>,
 }
 
 struct State {
@@ -125,7 +129,11 @@ fn elevate(app: &AppHandle, action: &str, job: &work::Job) -> Result<(), String>
         loop {
             let last = s2.load(std::sync::atomic::Ordering::Relaxed);
             if let Ok(s) = std::fs::read_to_string(&pf2) {
-                if let Some(l) = s.lines().filter(|l| !l.starts_with("ERR\t")).last() {
+                if let Some(w) = s.lines().find_map(|l| l.strip_prefix("WARN\t")) {
+                    let w = w.to_string();
+                    set_progress(&a2, |p| p.warn = Some(w));
+                }
+                if let Some(l) = s.lines().filter(|l| !l.starts_with("ERR\t") && !l.starts_with("WARN\t")).last() {
                     if let Some((pct, text)) = l.split_once('\t') {
                         let pct = pct.parse().unwrap_or(0);
                         set_progress(&a2, |p| {
@@ -147,6 +155,10 @@ fn elevate(app: &AppHandle, action: &str, job: &work::Job) -> Result<(), String>
     let r = sys::run_elevated(&exe, &params);
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = poller.join();
+    if r.is_ok() {
+        let warned = std::fs::read_to_string(&prog_file).unwrap_or_default().lines().find_map(|l| l.strip_prefix("WARN\t")).map(str::to_string);
+        set_progress(app, |p| p.warn = warned);
+    }
     let log = std::fs::read_to_string(&prog_file).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&tmp);
     match r {
@@ -194,6 +206,28 @@ fn start_install(app: AppHandle, opts: InstallOpts) {
                 p.done = true;
             }),
         }
+    });
+}
+
+/// After a "not-loaded" warning: the user agreed to let unsigned effects into the audio engine.
+#[tauri::command]
+fn start_compat(app: AppHandle, mics: Vec<work::MicChoice>) {
+    *app.state::<State>().progress.lock().unwrap() = Progress { pct: 1, text: "Жду разрешения администратора".into(), ..Default::default() };
+    std::thread::spawn(move || {
+        let r = (|| -> Result<(), String> {
+            let dir = app.state::<State>().installed_to.lock().unwrap().clone().ok_or("программа не установлена")?;
+            elevate(&app, "compat", &work::Job { path: dir.display().to_string(), mics, remove_data: false })
+        })();
+        set_progress(&app, |p| {
+            match r {
+                Ok(()) => {
+                    p.pct = 100;
+                    p.text = "Готово".into();
+                }
+                Err(e) => p.error = Some(e),
+            }
+            p.done = true;
+        });
     });
 }
 
@@ -285,9 +319,12 @@ fn main() {
         }
     }
 
+    if !webview2::ensure(if uninstall_dir.is_some() { "Для удаления" } else { "Для установки" }) {
+        return;
+    }
     tauri::Builder::default()
         .manage(State { uninstall_dir, progress: Mutex::new(Progress::default()), installed_to: Mutex::new(None) })
-        .invoke_handler(tauri::generate_handler![info, check_path, pick_folder, start_install, start_uninstall, progress, finish])
+        .invoke_handler(tauri::generate_handler![info, check_path, pick_folder, start_install, start_uninstall, start_compat, progress, finish])
         .setup(|app| {
             if let Some(w) = app.get_webview_window("setup") {
                 round_corners(&w);

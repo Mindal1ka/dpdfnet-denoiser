@@ -4,6 +4,11 @@ const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const listen = (ev, f) => T.event.listen(ev, f);
 const $ = (s, r = document) => r.querySelector(s);
 
+// Windows 10 reports platformVersion < 13: no Mica/acrylic there, use solid backgrounds
+navigator.userAgentData?.getHighEntropyValues(["platformVersion"]).then(v => {
+  if (parseInt(v.platformVersion) < 13) document.documentElement.classList.add("legacy");
+});
+
 const MODEL = {
   dpdfnet2: { name: "Лёгкая", hint: "dpdfnet2 · ~1 мс на 10 мс звука" },
   dpdfnet8: { name: "Качество", hint: "dpdfnet8 · ~3 мс на 10 мс звука" },
