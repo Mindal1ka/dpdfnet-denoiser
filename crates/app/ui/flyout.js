@@ -12,7 +12,7 @@ function render(st) {
   $("#sub").textContent = !st.enabled ? "Микрофон без обработки"
     : st.engine === "failed" ? "Движок не запустился"
     : live.length ? (live.length === 1 ? "Чистит звук микрофона" : `Чистит ${live.length} потока`)
-    : "Начнёт работать, когда приложение откроет микрофон";
+    : "Включится, когда микрофон откроют";
   if (!dragging) { mix.value = Math.round(st.mix * 100); sliderFill(mix); $("#mixv").textContent = mix.value + "%"; }
   document.querySelectorAll("#model button").forEach(b => b.classList.toggle("on", b.dataset.m === st.model));
   const err = $("#err");

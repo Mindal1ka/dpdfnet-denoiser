@@ -242,17 +242,22 @@ fn toggle_flyout(app: &AppHandle) {
     let cursor = app.cursor_position().unwrap_or(PhysicalPosition::new(0.0, 0.0));
     let mon = app.monitor_from_point(cursor.x, cursor.y).ok().flatten().or_else(|| w.primary_monitor().ok().flatten());
     let Some(mon) = mon else { return };
-    let wa = mon.work_area();
-    let size = w.outer_size().unwrap_or_default();
-    let margin = (12.0 * mon.scale_factor()) as i32;
-    let x = wa.position.x + wa.size.width as i32 - size.width as i32 - margin;
-    let y = wa.position.y + wa.size.height as i32 - size.height as i32 - margin;
-    let slide = (36.0 * mon.scale_factor()) as i32;
+    let (x, y, _) = flyout_place(&mon, (0, 0));
+    // Move the hidden window onto the target monitor first: Windows rescales it there when the
+    // monitors have different DPI. Then pin the logical size and place it for real, compensating
+    // for the invisible resize frame around the visible part.
+    let _ = w.set_position(PhysicalPosition::new(x, y));
+    let _ = w.set_size(tauri::LogicalSize::new(FLYOUT_W, FLYOUT_H));
+    let frame = match (w.inner_position(), w.outer_position()) {
+        (Ok(i), Ok(o)) => (i.x - o.x, i.y - o.y),
+        _ => (0, 0),
+    };
+    let (x, y, slide) = flyout_place(&mon, frame);
     let _ = w.set_position(PhysicalPosition::new(x, y + slide));
     let _ = w.show();
     let _ = w.set_focus();
     let _ = w.emit("flyout-shown", ());
-    // slide up, ease-out cubic, ~170 ms
+    // slide away from the taskbar into place, ease-out cubic, ~170 ms
     let w2 = w.clone();
     std::thread::spawn(move || {
         const STEPS: i32 = 14;
@@ -263,6 +268,31 @@ fn toggle_flyout(app: &AppHandle) {
             let _ = w2.set_position(PhysicalPosition::new(x, y + slide - (slide as f32 * e).round() as i32));
         }
     });
+}
+
+const FLYOUT_W: f64 = 360.0;
+const FLYOUT_H: f64 = 450.0;
+
+/// Where the flyout goes on `mon`, in physical pixels: the corner next to the taskbar's tray end,
+/// inside the work area. Returns (x, y, slide) where `slide` is the signed start offset in y.
+fn flyout_place(mon: &tauri::Monitor, frame: (i32, i32)) -> (i32, i32, i32) {
+    let sc = mon.scale_factor();
+    let (w, h) = ((FLYOUT_W * sc).round() as i32, (FLYOUT_H * sc).round() as i32);
+    let margin = (12.0 * sc).round() as i32;
+    let (mp, ms) = (mon.position(), mon.size());
+    let wa = mon.work_area();
+    let (l, t) = (wa.position.x, wa.position.y);
+    let (r, mut b) = (l + wa.size.width as i32, t + wa.size.height as i32);
+    let (ml, mt, mb) = (mp.x, mp.y, mp.y + ms.height as i32);
+    if l == ml && t == mt && b == mb && r == ml + ms.width as i32 {
+        b -= (48.0 * sc) as i32; // auto-hidden taskbar: keep clear of where it pops up
+    }
+    let taskbar_top = t > mt;
+    let taskbar_left = l > ml;
+    let x = if taskbar_left { l + margin } else { r - w - margin } - frame.0;
+    let y = if taskbar_top { t + margin } else { b - h - margin } - frame.1;
+    let slide = ((36.0 * sc) as i32) * if taskbar_top { -1 } else { 1 };
+    (x, y, slide)
 }
 
 fn tray_image(enabled: bool) -> Image<'static> {
