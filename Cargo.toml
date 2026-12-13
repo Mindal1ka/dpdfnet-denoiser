@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/apo", "crates/apo-ctl", "crates/dsp-core", "crates/engine"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+windows = "0.101"
+windows-core = "0.101"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"

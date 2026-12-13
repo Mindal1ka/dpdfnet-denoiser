@@ -1,0 +1,26 @@
+[package]
+name = "denoiser-apo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+windows-core.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Apo",
+  "Win32_Media_KernelStreaming",
+  "Win32_System_Com",
+  "Win32_System_Registry",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_SystemServices",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Threading",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
