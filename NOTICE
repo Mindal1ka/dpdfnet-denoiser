@@ -1,0 +1,10 @@
+dpdfnet-denoiser
+Copyright 2026 Mindal1ka
+
+This product is designed to run the DPDFNet speech enhancement models
+by Ceva (https://github.com/ceva-ip/DPDFNet), which are licensed under
+the Apache License, Version 2.0. The models are not included in this
+repository; download them from https://huggingface.co/Ceva-IP/DPDFNet.
+
+This product loads ONNX Runtime (https://github.com/microsoft/onnxruntime),
+licensed under the MIT License.

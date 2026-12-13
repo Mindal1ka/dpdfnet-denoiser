@@ -1,4 +1,4 @@
-# denoiser
+# dpdfnet-denoiser
 
 Real-time microphone noise suppression for Windows, built on
 [DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet), written in Rust.
@@ -56,4 +56,4 @@ cd target\release
 
 ## License
 
-Apache-2.0
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
