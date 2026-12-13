@@ -60,6 +60,9 @@ struct Apo {
     frames: AtomicU64,
     calls: AtomicU64,
     instance: u32,
+    /// Capture endpoint id "{guid}" and `ipc::MODE_*`, learned in Initialize.
+    endpoint: core::cell::UnsafeCell<String>,
+    mode: AtomicU32,
     /// Engine link; written only in Lock/UnlockForProcess, used only by APOProcess in between.
     link: core::cell::UnsafeCell<Option<Box<link::Link>>>,
 }
@@ -91,6 +94,8 @@ impl Apo {
             calls: AtomicU64::new(0),
             instance: NEXT_INSTANCE.fetch_add(1, Relaxed),
             link: core::cell::UnsafeCell::new(None),
+            endpoint: core::cell::UnsafeCell::new(String::new()),
+            mode: AtomicU32::new(ipc::MODE_DEFAULT),
         });
         let p = Box::into_raw(b);
         unsafe {
@@ -234,9 +239,18 @@ unsafe extern "system" fn apo_initialize(this: *mut c_void, cb: u32, data: *cons
                 // Read plain fields only; never touch the interface pointers (not ours to drop).
                 let mode = core::ptr::read_unaligned(&raw const (*init2).AudioProcessingMode);
                 let discovery = core::ptr::read_unaligned(&raw const (*init2).InitializeForDiscoveryOnly);
-                detail = format!("APOInitSystemEffects2 mode={} {} discoveryOnly={}", guid_str(&mode), mode_name(&mode), discovery.as_bool());
+                s.mode.store(mode_code(&mode), Relaxed);
+                // Borrow the collection without taking ownership (ManuallyDrop, not ours to release).
+                let coll = &*(&raw const (*init2).pDeviceCollection);
+                let ep = coll.as_ref().map(capture_endpoint_id).unwrap_or_default();
+                *s.endpoint.get() = ep.clone();
+                detail = format!("APOInitSystemEffects2 mode={} {} discoveryOnly={} endpoint={ep}", guid_str(&mode), mode_name(&mode), discovery.as_bool());
             } else if cb as usize >= size_of::<APOInitSystemEffects>() {
-                detail = "APOInitSystemEffects".into();
+                let init1 = data as *const APOInitSystemEffects;
+                let coll = &*(&raw const (*init1).pDeviceCollection);
+                let ep = coll.as_ref().map(capture_endpoint_id).unwrap_or_default();
+                *s.endpoint.get() = ep.clone();
+                detail = format!("APOInitSystemEffects endpoint={ep}");
             } else {
                 detail = format!("APOInitBaseStruct cb={cb}");
             }
@@ -367,7 +381,7 @@ unsafe extern "system" fn cfg_lock(
             log::line(format_args!("[#{}] engine link: format not supported yet ({ch} ch @ {rate} Hz), passthrough", s.instance));
         } else {
             let margin = log::read_dword("IpcMarginSamples", 240).min(4800) as usize;
-            match link::Link::connect(ch, din.u32MaxFrameCount as usize, margin) {
+            match link::Link::connect(ch, din.u32MaxFrameCount as usize, margin, &*s.endpoint.get(), s.mode.load(Relaxed)) {
                 Ok(l) => {
                     log::line(format_args!(
                         "[#{}] engine link: slot {} session {} ({} section), engine-path delay {} samples, latency when denoising {:.1} ms",
@@ -617,6 +631,34 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
 
 fn guid_str(g: &GUID) -> String {
     format!("{{{g:?}}}")
+}
+
+fn mode_code(g: &GUID) -> u32 {
+    match g.to_u128() {
+        0xc18e2f7e_933d_4965_b7d1_1eef228d2af3 => ipc::MODE_DEFAULT,
+        0x9e90ea20_b493_4fd1_a1a8_7e1361a956cf => ipc::MODE_RAW,
+        0x98951333_b9cd_48b1_a0a3_ff40682d73f7 => ipc::MODE_COMMUNICATIONS,
+        0xfc1cfc9b_b9d6_4cfa_b5e0_4bb2166878b2 => ipc::MODE_SPEECH,
+        _ => ipc::MODE_OTHER,
+    }
+}
+
+/// "{guid}" of the capture endpoint in the engine's device collection. The endpoint is the item
+/// whose id is "{0.0.1.00000000}.{guid}" (documented to be the last one); "" if none matches.
+fn capture_endpoint_id(c: &windows::Win32::Media::Audio::IMMDeviceCollection) -> String {
+    unsafe {
+        let n = c.GetCount().unwrap_or(0);
+        for i in (0..n).rev() {
+            let Ok(d) = c.Item(i) else { continue };
+            let Ok(id) = d.GetId() else { continue };
+            let s = id.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(id.0 as *const _));
+            if let Some(g) = s.strip_prefix("{0.0.1.00000000}.") {
+                return g.to_lowercase();
+            }
+        }
+        String::new()
+    }
 }
 
 fn mode_name(g: &GUID) -> &'static str {

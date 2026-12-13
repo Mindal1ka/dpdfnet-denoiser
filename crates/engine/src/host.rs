@@ -2,7 +2,7 @@
 //! Runs on the calling thread until `ctl.stop` is set (or the optional duration passes).
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::time::{Duration, Instant};
 
@@ -13,9 +13,15 @@ use windows_core::w;
 
 use crate::{Denoiser, OrtModel};
 
+/// Per-microphone settings: endpoint id ("{guid}", lower case; "" if unknown) → (enabled, mix).
+/// Called often from the engine thread: keep it cheap and non-blocking.
+pub type Policy = Arc<dyn Fn(&str) -> (bool, f32) + Send + Sync>;
+
 pub struct HostOpts {
     pub model: PathBuf,
+    /// Default enhanced share for streams the policy does not cover.
     pub mix: f32,
+    pub policy: Option<Policy>,
     pub duration: Option<Duration>,
     /// Print per-slot stats this often (None = quiet).
     pub log_every: Option<Duration>,
@@ -50,6 +56,13 @@ impl HostCtl {
 
 struct Chan {
     token: u64,
+    endpoint: String,
+    disabled: bool,
+    /// skipped input while switched off; the model must restart before serving again
+    stale: bool,
+    acc_us: u64,
+    acc_peak: u32,
+    window: Instant,
     den: Denoiser<OrtModel>,
     session: u32,
     in_read: u64,
@@ -144,10 +157,41 @@ fn run_inner(opts: &HostOpts, ctl: &HostCtl) -> Result<(), String> {
                 let t = Instant::now();
                 let den = Denoiser::new(OrtModel::load(&opts.model)?);
                 say!(opts, "slot {i}: claimed by pid {}, {} ch; model loaded in {:.0} ms", s.owner_pid.load(Relaxed), s.channels.load(Relaxed), t.elapsed().as_secs_f64() * 1e3);
-                chans[i] = Some(Chan { token, den, session: 0, in_read: 0, out_pos: 0, hop_in: vec![0.0; HOP], hop_out: vec![0.0; HOP] });
+                chans[i] = Some(Chan {
+                    token,
+                    endpoint: s.endpoint(),
+                    disabled: false,
+                    stale: false,
+                    acc_us: 0,
+                    acc_peak: 0,
+                    window: Instant::now(),
+                    den,
+                    session: 0,
+                    in_read: 0,
+                    out_pos: 0,
+                    hop_in: vec![0.0; HOP],
+                    hop_out: vec![0.0; HOP],
+                });
             }
             let c = chans[i].as_mut().unwrap();
-            serve(i, h.mix(), s, c, &mut period_max_us[i], &mut period_hops[i], opts)?;
+            if let Some(p) = &opts.policy {
+                let (enabled, mix) = p(&c.endpoint);
+                s.disabled.store(!enabled as u32, Relaxed);
+                s.mix_bits.store(mix.clamp(0.0, 1.0).to_bits(), Relaxed);
+            }
+            c.disabled = s.disabled.load(Relaxed) != 0;
+            if c.disabled {
+                idle(s, c);
+            } else {
+                serve(i, s, c, &mut period_max_us[i], &mut period_hops[i], opts)?;
+            }
+            if c.window.elapsed() >= Duration::from_secs(1) {
+                s.load_us.store(c.acc_us.min(u32::MAX as u64) as u32, Relaxed);
+                s.peak_us.store(c.acc_peak, Relaxed);
+                c.acc_us = 0;
+                c.acc_peak = 0;
+                c.window = Instant::now();
+            }
         }
 
         if let (Some(at), Some(every)) = (next_log, opts.log_every) {
@@ -184,18 +228,58 @@ fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
-fn serve(i: usize, mix: f32, s: &Slot, c: &mut Chan, max_us: &mut u32, hops: &mut u64, opts: &HostOpts) -> Result<(), String> {
+/// A stream switched off in the app: the APO passes it through. Keep its level meters alive and
+/// follow the input, so switching back on starts cleanly at "now" instead of as an overrun.
+fn idle(s: &Slot, c: &mut Chan) {
+    let session = s.session.load(Acquire);
+    let in_write = s.in_write.load(Acquire);
+    if session != c.session {
+        // a stream that starts switched off: adopt it at "now"
+        c.session = session;
+        c.in_read = in_write - in_write % HOP as u64;
+        c.stale = true;
+        s.out_valid_from.store(c.in_read, Release);
+        s.out_write.store(c.in_read, Release);
+        s.engine_session.store(session, Release);
+        return;
+    }
+    if in_write < c.in_read + HOP as u64 {
+        if in_write < c.in_read {
+            c.in_read = in_write - in_write % HOP as u64;
+        }
+        return;
+    }
+    let at = in_write - in_write % HOP as u64;
+    unsafe { Slot::ring_read(&s.in_ring, at - HOP as u64, &mut c.hop_in) };
+    let r = rms(&c.hop_in).to_bits();
+    s.in_rms_bits.store(r, Relaxed);
+    s.out_rms_bits.store(r, Relaxed);
+    c.in_read = at;
+    c.stale = true;
+}
+
+fn serve(i: usize, s: &Slot, c: &mut Chan, max_us: &mut u32, hops: &mut u64, opts: &HostOpts) -> Result<(), String> {
     let session = s.session.load(Acquire);
     if session != c.session {
         c.den.reset();
         c.session = session;
         c.in_read = 0;
         c.out_pos = 0;
+        s.out_valid_from.store(0, Release);
         s.out_write.store(0, Release);
         s.engine_session.store(session, Release);
         say!(opts, "slot {i}: session {session} started");
     }
     let in_write = s.in_write.load(Acquire);
+    if c.stale {
+        // back from being switched off: fresh model state, output valid from here on
+        c.stale = false;
+        c.den.reset();
+        c.in_read = c.in_read.min(in_write - in_write % HOP as u64);
+        c.out_pos = c.in_read;
+        s.out_valid_from.store(c.in_read, Release);
+        s.out_write.store(c.in_read, Release);
+    }
     if in_write < c.in_read || in_write - c.in_read > (RING - HOP) as u64 {
         // Fell behind, or joined a stream that was already running: resync to "now", hop-aligned.
         // Output index keeps meaning "same index as the input", see the ipc docs.
@@ -206,16 +290,18 @@ fn serve(i: usize, mix: f32, s: &Slot, c: &mut Chan, max_us: &mut u32, hops: &mu
         let at = in_write - in_write % HOP as u64;
         c.in_read = at;
         c.out_pos = at;
+        s.out_valid_from.store(at, Release);
         s.out_write.store(at, Release);
     }
-    c.den.set_mix(mix);
+    c.den.set_mix(s.mix());
     while in_write - c.in_read >= HOP as u64 {
         unsafe { Slot::ring_read(&s.in_ring, c.in_read, &mut c.hop_in) };
         let t = Instant::now();
         let produced = c.den.process_hop(&c.hop_in, &mut c.hop_out)?;
         let us = t.elapsed().as_micros() as u32;
         *max_us = (*max_us).max(us);
-        s.engine_max_us.fetch_max(us, Relaxed);
+        c.acc_us += us as u64;
+        c.acc_peak = c.acc_peak.max(us);
         *hops += 1;
         s.hops.fetch_add(1, Relaxed);
         s.in_rms_bits.store(rms(&c.hop_in).to_bits(), Relaxed);

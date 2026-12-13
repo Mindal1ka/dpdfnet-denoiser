@@ -20,6 +20,7 @@ fn main() {
         let opts = engine::host::HostOpts {
             model: PathBuf::from(opt(&args, "--model").ok_or("--model required")?),
             mix: opt(&args, "--mix").and_then(|s| s.parse().ok()).unwrap_or(1.0),
+            policy: None,
             duration: opt(&args, "--seconds").and_then(|s| s.parse().ok()).map(Duration::from_secs_f64),
             log_every: Some(Duration::from_secs(opt(&args, "--log-every").and_then(|s| s.parse().ok()).unwrap_or(5))),
         };

@@ -8,6 +8,7 @@
 //!   apo-ctl uninstall [--endpoint ID | --all] [--no-restart]
 //!   apo-ctl deploy [--dll PATH] [--no-restart]   (replace the installed DLL only)
 //!   apo-ctl mix 0..1           (denoise amount on every live engine slot)
+//!   apo-ctl slot N on|off      (switch one live slot's processing, as the app does per microphone)
 //!   apo-ctl gain DB            (audible marker; 0 = off; applied on next stream start)
 //!   apo-ctl status
 //!   apo-ctl capture --endpoint ID [--secs 3] [--raw] [--comms] [--out F.wav]   (open a stream, report levels)
@@ -95,7 +96,23 @@ fn main() {
             let m: f32 = args.get(1).and_then(|s| s.parse().ok()).filter(|m: &f32| (0.0..=1.0).contains(m)).ok_or("usage: apo-ctl mix 0..1")?;
             let sh = ipc::os::Shared::open().map_err(|e| format!("engine not running ({e})"))?;
             sh.header().mix_bits.store(m.to_bits(), core::sync::atomic::Ordering::Relaxed);
+            for s in &sh.header().slots {
+                s.mix_bits.store(m.to_bits(), core::sync::atomic::Ordering::Relaxed);
+            }
             println!("mix = {m}");
+            Ok(())
+        })(),
+        Some("slot") => (|| {
+            // debugging: switch one live slot's processing off/on, like the app does per microphone
+            let n: usize = args.get(1).and_then(|s| s.parse().ok()).filter(|&n| n < ipc::SLOTS).ok_or("usage: apo-ctl slot N on|off")?;
+            let on = match args.get(2).map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Err("usage: apo-ctl slot N on|off".into()),
+            };
+            let sh = ipc::os::Shared::open().map_err(|e| format!("no shared section ({e})"))?;
+            sh.header().slots[n].disabled.store(!on as u32, core::sync::atomic::Ordering::Relaxed);
+            println!("slot {n} {}", if on { "on" } else { "off" });
             Ok(())
         })(),
         Some("devices") => devices_json(),

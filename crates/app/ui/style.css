@@ -16,6 +16,8 @@
   --warn: #c27c0e;
   --bad: #d13438;
   --tint: rgba(243, 243, 247, 0.55);
+  --hi: rgba(255, 255, 255, 0.6);
+  --raw: rgba(0, 0, 0, 0.16);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -30,6 +32,8 @@
     --warn: #f0b440;
     --bad: #ff6b6e;
     --tint: rgba(28, 28, 34, 0.55);
+    --hi: rgba(255, 255, 255, 0.04);
+    --raw: rgba(255, 255, 255, 0.2);
   }
 }
 
@@ -52,8 +56,9 @@ button, input, select { font: inherit; color: inherit; }
 .card {
   background: var(--card);
   border: 1px solid var(--stroke);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 14px 16px;
+  box-shadow: inset 0 1px 0 var(--hi);
 }
 
 /* pill status */
@@ -143,3 +148,68 @@ input[type=range]:active::-webkit-slider-thumb { border-width: 6px; }
 .rise > *:nth-child(3) { animation-delay: .06s; }
 .rise > *:nth-child(4) { animation-delay: .09s; }
 .rise > *:nth-child(5) { animation-delay: .12s; }
+.rise > *:nth-child(n+6) { animation-delay: .15s; }
+.rise .mic { animation: rise .36s cubic-bezier(.2, .9, .3, 1) both; animation-delay: .1s; }
+.rise .mic + .mic { animation-delay: .14s; }
+
+.switch input:disabled { cursor: default; }
+.switch input:disabled + span { opacity: .45; }
+.switch.sm { width: 38px; height: 22px; }
+.switch.sm span::after { top: 2px; left: 2px; width: 16px; height: 16px; }
+.switch.sm input:checked + span::after { transform: translateX(16px); }
+
+.section-title { display: flex; align-items: center; gap: 8px; margin: 4px 2px -2px; }
+.link-btn { border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+.link-btn:hover { background: var(--card-2); }
+
+/* microphone card */
+.mic {
+  --in: 0%; --out: 0%; --lvl: 0;
+  background: var(--card); border: 1px solid var(--stroke); border-radius: 12px;
+  padding: 12px 14px 10px; box-shadow: inset 0 1px 0 var(--hi);
+  transition: opacity .25s;
+}
+.mic + .mic { margin-top: 8px; }
+.mic-head { display: flex; align-items: center; gap: 12px; }
+.mic-ico {
+  position: relative; width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: var(--track); color: var(--text-2); transition: background .3s, color .3s;
+}
+.mic-ico svg { width: 19px; height: 19px; position: relative; z-index: 1; }
+.mic.working .mic-ico { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: #fff; }
+.mic-ico .halo {
+  position: absolute; inset: -3px; border-radius: 13px; pointer-events: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-b) 70%, transparent), 0 0 14px 2px color-mix(in srgb, var(--accent-b) 55%, transparent);
+  opacity: 0; transition: opacity .12s;
+}
+.mic.working .mic-ico .halo { opacity: calc((var(--lvl) - .35) * 1.8); }
+.mic-name { font-weight: 600; font-size: 13.5px; }
+.mic-sub { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.mic-sub .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: .5; flex: none; }
+.mic.live .mic-sub .dot { background: var(--warn); opacity: 1; }
+.mic.working .mic-sub .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.mic-red { font: 600 14px var(--display); color: var(--accent); white-space: nowrap; }
+@media (prefers-color-scheme: dark) { .mic-red { color: #7aa2ff; } }
+
+/* before/after meter: grey = what the mic hears, colour = what apps get */
+.dm { position: relative; height: 6px; margin: 11px 0 9px; border-radius: 6px; background: var(--track); overflow: hidden; }
+.dm i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; }
+.dm .raw { width: var(--in); background: var(--raw); }
+.dm .clean { width: var(--out); background: linear-gradient(90deg, var(--accent-a), var(--accent-b)); background-size: 300px 100%; }
+.mic.off .dm .clean { background: var(--text-3); }
+
+.mic-mix { display: grid; grid-template-columns: auto 1fr 38px; align-items: center; gap: 10px; font-size: 12px; color: var(--text-3); }
+.mic-mix .num { text-align: right; color: var(--text-2); }
+.mic-mix input[type=range]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -6px; border-width: 4px; }
+.mic-mix input[type=range]:active::-webkit-slider-thumb { border-width: 5px; }
+.mic.off .mic-ico, .mic.off .dm, .mic.off .mic-mix, .mic.off .mic-red { opacity: .5; }
+
+.mic-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--stroke); font-size: 12px; }
+.chip { display: inline-flex; gap: 8px; align-items: center; padding: 3px 10px; border-radius: 99px; background: var(--card-2); border: 1px solid var(--stroke); color: var(--text-2); }
+.chip b { font-weight: 600; color: var(--text); }
+.chip em { font-style: normal; color: var(--text-3); }
+.chip em.warn { color: var(--warn); }
+
+.empty-mic { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 20px 16px; }
+.empty-mic .mic-ico { width: 44px; height: 44px; border-radius: 12px; margin-bottom: 4px; }
+.empty-mic p { margin: 0 0 6px; font-size: 12.5px; }

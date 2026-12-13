@@ -31,7 +31,7 @@ pub fn object_name(suffix: &str) -> String {
     format!(r"{ns}\DpdfDenoiser.v{VERSION}{suffix}")
 }
 pub const MAGIC: u32 = u32::from_le_bytes(*b"DPDF");
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const HOP: usize = 480;
@@ -56,6 +56,14 @@ pub const SLOT_CLAIMED: u32 = 1;
 /// An APO is filling in the slot's fields; the engine must not look yet.
 pub const SLOT_CLAIMING: u32 = 2;
 
+/// Stream processing mode, as the APO was initialized for it.
+pub const MODE_DEFAULT: u32 = 0;
+pub const MODE_RAW: u32 = 1;
+pub const MODE_COMMUNICATIONS: u32 = 2;
+pub const MODE_SPEECH: u32 = 3;
+pub const MODE_OTHER: u32 = 9;
+pub const ENDPOINT_LEN: usize = 64;
+
 #[repr(C)]
 pub struct Header {
     pub magic: AtomicU32,
@@ -79,22 +87,36 @@ pub struct Slot {
     pub session: AtomicU32,
     pub engine_session: AtomicU32,
     pub channels: AtomicU32,
+    /// `MODE_*` of the stream.
+    pub mode: AtomicU32,
     /// 1 while the APO outputs (or fades towards) the engine path.
     pub apo_active: AtomicU32,
+    /// 1 = this microphone is switched off in the app: the APO passes it through.
+    pub disabled: AtomicU32,
+    /// f32 bits, 0..1: enhanced share for this stream (engine reads).
+    pub mix_bits: AtomicU32,
     pub apo_heartbeat_ms: AtomicU64,
     pub in_write: AtomicU64,
     pub out_write: AtomicU64,
+    /// First valid index in `out_ring` since the engine last (re)started this stream; older
+    /// indices may hold stale audio. Stored before `out_write`.
+    pub out_valid_from: AtomicU64,
     // stats (APO)
     pub wet_samples: AtomicU64,
     pub dry_samples: AtomicU64,
     pub underrun_calls: AtomicU64,
     // stats (engine)
     pub hops: AtomicU64,
-    pub engine_max_us: AtomicU32,
+    /// Engine time spent on this stream during the last full second, and its slowest hop then.
+    pub load_us: AtomicU32,
+    pub peak_us: AtomicU32,
     pub overruns: AtomicU32,
+    pub _pad2: u32,
     /// f32 bits: RMS of the last hop before / after the model (engine).
     pub in_rms_bits: AtomicU32,
     pub out_rms_bits: AtomicU32,
+    /// Capture endpoint id, "{guid}" ASCII, NUL-padded. Written by the APO before publishing.
+    pub endpoint: UnsafeCell<[u8; ENDPOINT_LEN]>,
     pub in_ring: UnsafeCell<[f32; RING]>,
     pub out_ring: UnsafeCell<[f32; RING]>,
 }
@@ -137,6 +159,17 @@ impl Slot {
 
     pub unsafe fn ring_get(ring: &UnsafeCell<[f32; RING]>, pos: u64) -> f32 {
         unsafe { *(ring.get() as *const f32).add((pos & RING_MASK) as usize) }
+    }
+
+    /// Endpoint id ("{guid}", lower case) of a published slot; empty if the APO did not know it.
+    pub fn endpoint(&self) -> String {
+        let b = unsafe { *self.endpoint.get() };
+        let n = b.iter().position(|&c| c == 0).unwrap_or(ENDPOINT_LEN);
+        String::from_utf8_lossy(&b[..n]).to_lowercase()
+    }
+
+    pub fn mix(&self) -> f32 {
+        f32::from_bits(self.mix_bits.load(Relaxed))
     }
 
     pub fn is_live(&self, now: u64) -> bool {

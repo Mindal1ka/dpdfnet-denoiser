@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use engine::host::{EngineState, HostCtl, HostOpts, run};
+use engine::host::{EngineState, HostCtl, HostOpts, Policy, run};
 
 pub struct Engine {
     ctl: Arc<HostCtl>,
@@ -49,7 +49,7 @@ impl Engine {
         Self { ctl, thread: None }
     }
 
-    pub fn start(model: &str, mix: f32) -> Self {
+    pub fn start(model: &str, mix: f32, policy: Policy) -> Self {
         let ctl = Arc::new(HostCtl::default());
         let paths = (|| -> Result<PathBuf, String> {
             let ort = find_ort().ok_or("onnxruntime.dll not found (put it next to the app or set DPDF_ORT)")?;
@@ -67,7 +67,7 @@ impl Engine {
         let thread = std::thread::Builder::new()
             .name("denoiser-engine".into())
             .spawn(move || {
-                let opts = HostOpts { model: model_path, mix, duration: None, log_every: None };
+                let opts = HostOpts { model: model_path, mix, policy: Some(policy), duration: None, log_every: None };
                 let _ = run(&opts, &c);
             })
             .ok();

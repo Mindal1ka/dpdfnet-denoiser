@@ -32,8 +32,17 @@
   .hero p { margin: 0; }
   .glyph { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; background: var(--track); color: var(--text-3); transition: .3s; flex: none; }
   .on-state .glyph { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: #fff; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .stat b { font: 600 26px var(--display); display: block; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .off-dim { transition: opacity .25s; }
+  body:not(.master-on) .off-dim { opacity: .55; }
+  .mic { padding: 14px 16px 12px; }
+  .mic-ico { width: 42px; height: 42px; border-radius: 11px; }
+  .mic-ico svg { width: 21px; height: 21px; }
+  .mic-name { font-size: 14.5px; }
+  .mic-red { font-size: 17px; }
+  .dm { height: 8px; margin: 14px 0 12px; }
+  .dm .clean { background-size: 640px 100%; }
+  .stat b { font: 600 26px var(--display); display: block; letter-spacing: -.01em; }
   .stat span { font-size: 12px; color: var(--text-3); }
   .meter { grid-template-columns: 136px 1fr 60px; }
   .meter .bar { height: 10px; }
@@ -41,7 +50,8 @@
   th { text-align: left; font-weight: 600; color: var(--text-3); font-size: 12px; padding: 0 8px 6px; }
   td { padding: 8px; border-top: 1px solid var(--stroke); }
   .dev { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
-  .dev svg { width: 22px; height: 22px; color: var(--text-2); flex: none; }
+  .dev .mic-ico { width: 40px; height: 40px; }
+  .dev.installed .mic-ico { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: #fff; }
   .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--track); color: var(--text-2); margin-left: 6px; }
   .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
   .setting { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
@@ -71,25 +81,23 @@
       <span class="pill" id="pill"><i></i>…</span>
       <label class="switch"><input type="checkbox" id="enabled"><span></span></label>
     </div>
-    <div class="card">
-      <div class="label" style="margin-bottom:12px">УРОВЕНЬ СИГНАЛА</div>
-      <div class="meter" id="m-in"><span class="muted">Микрофон</span><div class="bar"><b></b></div><span class="num">—</span></div>
-      <div class="meter" id="m-out"><span class="muted">После обработки</span><div class="bar clean"><b></b></div><span class="num">—</span></div>
-    </div>
-    <div class="grid2">
+    <div class="grid3">
       <div class="card stat"><b class="num" id="red">—</b><span>шума убрано сейчас</span></div>
       <div class="card stat"><b class="num" id="lat">—</b><span>задержка микрофона</span></div>
+      <div class="card stat"><b class="num" id="cpu">—</b><span title="Доля всего процессора, как в диспетчере задач">нагрузка на процессор</span></div>
     </div>
-    <div class="card">
-      <div class="row"><span class="label grow">СИЛА ПОДАВЛЕНИЯ</span><span class="num muted" id="mixv">100%</span></div>
-      <input type="range" id="mix" min="0" max="100" value="100">
-      <div class="label" style="margin:12px 0 6px">МОДЕЛЬ</div>
+    <div class="section-title"><span class="label grow">МИКРОФОНЫ</span><button class="link-btn" data-goto="devices">Встроить в другой</button></div>
+    <div id="mics" class="off-dim"></div>
+    <div class="card empty-mic" id="nomics" style="display:none">
+      <div class="mic-ico"></div>
+      <b>Шумодав ещё не встроен ни в один микрофон</b>
+      <p class="muted">Встраивание делается один раз и переживает перезагрузки.</p>
+      <button class="btn primary" data-goto="devices">Выбрать микрофон</button>
+    </div>
+    <div class="section-title"><span class="label grow">МОДЕЛЬ</span></div>
+    <div class="card off-dim">
       <div class="seg" id="model"><button data-m="dpdfnet2">Лёгкая</button><button data-m="dpdfnet8">Качество</button></div>
       <p class="note" id="mhint" style="margin:8px 0 0"></p>
-    </div>
-    <div class="card">
-      <div class="label" style="margin-bottom:8px">АКТИВНЫЕ ПОТОКИ</div>
-      <table><thead><tr><th>Поток</th><th>Каналы</th><th>Обработка</th><th>Из движка</th><th>CPU на 10 мс</th><th>Срывы</th></tr></thead><tbody id="streams"></tbody></table>
     </div>
   </section>
 

@@ -45,7 +45,7 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn connect(channels: u32, max_frames: usize, margin: usize) -> Result<Link, String> {
+    pub fn connect(channels: u32, max_frames: usize, margin: usize, endpoint: &str, mode: u32) -> Result<Link, String> {
         if 2 * max_frames + 2 * HOP + margin + MODEL_LAG > HIST {
             return Err(format!("buffer too large for history ({max_frames} frames)"));
         }
@@ -67,7 +67,19 @@ impl Link {
                 s.owner_token.store(token, Release);
                 s.owner_pid.store(std::process::id(), Relaxed);
                 s.channels.store(channels, Relaxed);
+                s.mode.store(mode, Relaxed);
                 s.apo_active.store(0, Relaxed);
+                s.disabled.store(0, Relaxed);
+                s.mix_bits.store(h.mix_bits.load(Relaxed), Relaxed);
+                s.load_us.store(0, Relaxed);
+                s.peak_us.store(0, Relaxed);
+                unsafe {
+                    let e = &mut *s.endpoint.get();
+                    e.fill(0);
+                    let b = endpoint.as_bytes();
+                    let n = b.len().min(ipc::ENDPOINT_LEN - 1);
+                    e[..n].copy_from_slice(&b[..n]);
+                }
                 s.in_write.store(0, Release);
                 s.wet_samples.store(0, Relaxed);
                 s.dry_samples.store(0, Relaxed);
@@ -158,7 +170,7 @@ impl Link {
         if h.engine_alive(now) {
             self.wake.set();
         }
-        let disabled = h.disabled.load(Relaxed) != 0;
+        let disabled = h.disabled.load(Relaxed) != 0 || s.disabled.load(Relaxed) != 0;
         // Enter the engine path only with a live engine; once in, ride out hiccups with delayed dry.
         let want = !disabled && (alive || (self.a > 0.0 && now.saturating_sub(self.last_engine_ok) < ENGINE_GONE_MS));
         s.apo_active.store(want as u32, Relaxed);
@@ -168,6 +180,7 @@ impl Link {
         }
 
         let ow = if alive { s.out_write.load(Acquire) } else { 0 };
+        let valid_from = s.out_valid_from.load(Acquire);
         let (mut wet, mut dry) = (0u64, 0u64);
         for k in 0..n {
             let j = p0 as i64 + k as i64 - self.delay as i64;
@@ -175,7 +188,7 @@ impl Link {
             let d = if jd >= 0 { self.hist[(jd as u64 & HIST_MASK) as usize] } else { 0.0 };
             let e = if j < 0 {
                 0.0
-            } else if alive && (j as u64) < ow && ow - (j as u64) < RING as u64 {
+            } else if alive && (j as u64) < ow && (j as u64) >= valid_from && ow - (j as u64) < RING as u64 {
                 wet += 1;
                 let w = unsafe { Slot::ring_get(&s.out_ring, j as u64) };
                 if self.g < 1.0 {
