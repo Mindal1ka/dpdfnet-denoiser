@@ -5,7 +5,7 @@ Real-time microphone noise suppression for Windows, built on
 It plugs into your existing microphone as an Audio Processing Object (APO), the way Soundpad
 and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 
-> Status: **M2**.
+> Status: **M4**.
 > - M0: a passthrough APO is loaded by the Windows audio engine on a real microphone
 >   (unsigned, Windows 11 26300); EFX also sees RAW streams.
 > - M1: the Rust streaming engine matches Ceva's `dpdfnet.StreamEnhancer` to 1.5e-7
@@ -14,6 +14,9 @@ and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 >   enhanced signal in real time inside `audiodg.exe`, on default and RAW streams (EFX slot).
 >   65 ms total latency (40 ms of it is the model). If the engine is missing, late or dies, the
 >   APO falls back to its own time-aligned dry signal, so audio never stops or jumps.
+> - M4: tray app (Tauri 2) hosts the engine without admin rights: audiodg creates the shared
+>   section, the app attaches. Flyout above the tray, main window, per-mic install, autostart.
+>   With the app closed or denoising off, the mic passes through with no added latency.
 
 ## Layout
 
@@ -24,6 +27,7 @@ and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 | `crates/apo` | `denoiser_apo.dll`, the COM APO loaded by `audiodg.exe` (hand-written vtables, aggregation-safe, no allocation on the real-time path) |
 | `crates/ipc` | shared-memory layout between APO and engine: 8 slots, lock-free rings, session handshake, heartbeats |
 | `crates/engine` → `denoiser-engine` | serves every APO instance with its own denoiser, MMCSS "Pro Audio" thread |
+| `crates/app` → `dpdfnet-denoiser.exe` | tray app: flyout + window (plain HTML/CSS/JS in `ui/`), engine thread, settings |
 | `crates/apo-ctl` | CLI: self-test, link test, install on an endpoint with backup, uninstall/rollback, diagnostics |
 
 ## Build
@@ -44,9 +48,21 @@ Download from [Ceva-IP/DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet/tree/main
 
 `tools/m1/` holds the reference comparison (`pip install dpdfnet`, then `ref.py` / `cmp.py`).
 
-## Live test (elevated PowerShell)
+## Run the app
 
-The engine creates its section in `Global\`, so it must run elevated (later: as a service).
+```powershell
+cargo build --release
+copy C:\path\to\onnxruntime.dll target\release\
+.\target\release\dpdfnet-denoiser.exe          # --tray to start hidden
+```
+
+The app looks for `onnxruntime.dll` next to itself (or `DPDF_ORT`) and for `models\` next to
+itself or in the repository root. Microphones → «Встроить» installs the APO on a mic (one UAC
+prompt, restarts the audio service). A second launch with `--flyout` toggles the tray flyout.
+
+## Live test without the app (elevated PowerShell)
+
+The APO creates the `Global\` section when a stream starts; `denoiser-engine` attaches to it unelevated.
 
 ```powershell
 cd target\release

@@ -370,10 +370,11 @@ unsafe extern "system" fn cfg_lock(
             match link::Link::connect(ch, din.u32MaxFrameCount as usize, margin) {
                 Ok(l) => {
                     log::line(format_args!(
-                        "[#{}] engine link: slot {} session {}, output delay {} samples, total latency {:.1} ms",
+                        "[#{}] engine link: slot {} session {} ({} section), engine-path delay {} samples, latency when denoising {:.1} ms",
                         s.instance,
                         l.slot(),
                         l.session(),
+                        if l.created_section { "created" } else { "opened" },
                         l.delay,
                         (l.delay as f64 + ipc::MODEL_LAG as f64) / rate as f64 * 1e3
                     ));
@@ -440,7 +441,7 @@ unsafe extern "system" fn rt_process(
         if let Some(l) = (*s.link.get()).as_deref_mut() {
             if !dst.is_null() {
                 let silent = i.u32BufferFlags == BUFFER_SILENT || src.is_null();
-                l.process(if silent { core::ptr::null() } else { src }, ch.max(1), frames as usize);
+                if l.process(if silent { core::ptr::null() } else { src }, ch.max(1), frames as usize) {
                 let gain = f32::from_bits(s.gain_bits.load(Relaxed));
                 let m = &l.mono_out;
                 for k in 0..(frames as usize).min(m.len()) {
@@ -454,6 +455,7 @@ unsafe extern "system" fn rt_process(
                 s.frames.fetch_add(frames as u64, Relaxed);
                 s.calls.fetch_add(1, Relaxed);
                 return;
+                }
             }
         }
 

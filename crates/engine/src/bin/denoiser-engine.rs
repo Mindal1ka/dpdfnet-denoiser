@@ -2,8 +2,8 @@
 //!
 //!   denoiser-engine --model models\dpdfnet2_48khz_hr.onnx --ort onnxruntime.dll [--mix 1.0] [--seconds N] [--log-every 5]
 //!
-//! Needs SeCreateGlobalPrivilege (elevated, or a service) for the `Global\` section audiodg can see.
-//! With `DPDF_IPC_NAMESPACE=Local` it runs unelevated for in-process tests.
+//! Attaches to the `Global\` section the APO creates when a stream starts (no elevation needed);
+//! elevated, it can also create the section first. `DPDF_IPC_NAMESPACE=Local` is for in-process tests.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,9 +21,9 @@ fn main() {
             model: PathBuf::from(opt(&args, "--model").ok_or("--model required")?),
             mix: opt(&args, "--mix").and_then(|s| s.parse().ok()).unwrap_or(1.0),
             duration: opt(&args, "--seconds").and_then(|s| s.parse().ok()).map(Duration::from_secs_f64),
-            log_every: Duration::from_secs(opt(&args, "--log-every").and_then(|s| s.parse().ok()).unwrap_or(5)),
+            log_every: Some(Duration::from_secs(opt(&args, "--log-every").and_then(|s| s.parse().ok()).unwrap_or(5))),
         };
-        engine::host::run(&opts)
+        engine::host::run(&opts, &engine::host::HostCtl::default())
     })();
     if let Err(e) = r {
         eprintln!("error: {e}");

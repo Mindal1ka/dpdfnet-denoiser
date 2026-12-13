@@ -1,6 +1,7 @@
 //! apo-ctl — install the APO on a capture endpoint, roll it back, test and inspect it.
 //!
 //!   apo-ctl list
+//!   apo-ctl devices            (JSON, for the tray app)
 //!   apo-ctl selftest [--dll PATH]
 //!   apo-ctl linktest IN.wav OUT.wav [--frames 480] [--dll PATH] [--fast]   (APO in-process vs a running engine)
 //!   apo-ctl install --endpoint ID --slot SLOT [--modes default,communications,speech,raw] [--dll PATH] [--no-restart]
@@ -93,12 +94,11 @@ fn main() {
         Some("mix") => (|| {
             let m: f32 = args.get(1).and_then(|s| s.parse().ok()).filter(|m: &f32| (0.0..=1.0).contains(m)).ok_or("usage: apo-ctl mix 0..1")?;
             let sh = ipc::os::Shared::open().map_err(|e| format!("engine not running ({e})"))?;
-            for s in &sh.header().slots {
-                s.mix_bits.store(m.to_bits(), core::sync::atomic::Ordering::Relaxed);
-            }
-            println!("mix = {m} on all engine slots");
+            sh.header().mix_bits.store(m.to_bits(), core::sync::atomic::Ordering::Relaxed);
+            println!("mix = {m}");
             Ok(())
         })(),
+        Some("devices") => devices_json(),
         Some("install") => install(&args),
         Some("uninstall") => uninstall(&args),
         Some("gain") => gain(&args),
@@ -171,6 +171,26 @@ fn endpoints() -> reg::Res<Vec<Endpoint>> {
         out.push(Endpoint { id, state, name });
     }
     Ok(out)
+}
+
+/// Machine-readable endpoint list for the tray app: active capture endpoints, whether we are
+/// installed on them, and whether the driver uses composite (Windows 11) effect lists.
+fn devices_json() -> reg::Res<()> {
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut items = Vec::new();
+    for e in endpoints()? {
+        if e.state != 1 {
+            continue;
+        }
+        let installed = reg::open_read(HKEY_LOCAL_MACHINE, &format!(r"{OUR_KEY}\Backup\{}", e.id))?.is_some();
+        let composite = match reg::open_read(HKEY_LOCAL_MACHINE, &fx_path(&e.id))? {
+            Some(k) => reg::get(&k, &format!("{FX_KEY},15"))?.is_some(),
+            None => false,
+        };
+        items.push(format!(r#"{{"id":"{}","name":"{}","installed":{installed},"composite":{composite}}}"#, esc(&e.id), esc(&e.name)));
+    }
+    println!("[{}]", items.join(","));
+    Ok(())
 }
 
 fn fx_path(id: &str) -> String {

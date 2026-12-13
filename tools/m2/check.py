@@ -1,8 +1,9 @@
 """Checks an `apo-ctl linktest` output against the input and the offline engine output.
 
 usage: check.py NOISY.wav OFFLINE.wav LINK.wav DELAY [MODEL_LAG]
-Per 10 ms block, the output must be either wet (== offline[p - DELAY]) or dry
-(== noisy[p - DELAY - MODEL_LAG]); anything else is a timing bug.
+Per 10 ms block, the output must be wet (W: == offline[p - DELAY]), delayed dry
+(D: == noisy[p - DELAY - MODEL_LAG]) or passthrough (P: == noisy[p]). Anything else (?) is a
+crossfade between those, or a timing bug if it persists.
 """
 import sys
 import numpy as np
@@ -27,10 +28,11 @@ kinds = []
 for b in range(len(z) // B):
     s = slice(b * B, (b + 1) * B)
     ew = np.max(np.abs(z[s] - wet_ref[s])); ed = np.max(np.abs(z[s] - dry_ref[s]))
-    kinds.append("W" if ew < 1e-6 else "D" if ed < 1e-6 else "?")
+    ep = np.max(np.abs(z[s] - at(x, p[s])))
+    kinds.append("W" if ew < 1e-6 else "D" if ed < 1e-6 else "P" if ep < 1e-6 else "?")
 k = "".join(kinds)
 n = len(off) // B
-print(f"blocks: {k.count('W')} wet, {k.count('D')} dry, {k.count('?')} mixed/other of {len(k)}")
+print(f"blocks: {k.count('W')} wet, {k.count('D')} dry, {k.count('P')} passthrough, {k.count('?')} mixed/other of {len(k)}")
 # compress runs for display
 runs, prev, cnt = [], None, 0
 for c in k:
@@ -40,8 +42,16 @@ for c in k:
         prev, cnt = c, 1
 runs.append(f"{prev}x{cnt}")
 print("runs:", " ".join(runs[:20]), "..." if len(runs) > 20 else "")
+# long engine-path runs that cannot match the offline run (engine joined mid-stream, so its
+# model state differs): check their timing by cross-correlation instead
+import re
+for m_ in re.finditer(r"\?{20,}", k):
+    a0, a1 = m_.start() * B, m_.end() * B
+    seg = z[a0:a1]
+    best = max(range(0, 4000, 2), key=lambda L: float(np.dot(seg, at(x, np.arange(a0, a1) - L))))
+    print(f"engine-path run of {m_.end() - m_.start()} blocks at {a0 / 48000:.2f}s: lag vs input {best} samples (expected {d + lag})")
 wet = np.array([c == "W" for c in k]).repeat(B)
-if wet.any():
+if wet.any() and k.count("W") > 30:
     m = wet[: len(z)] & (p[: len(wet)] - d < len(off))
     print(f"max |link - offline| over wet blocks: {np.max(np.abs(z[:len(m)][m] - wet_ref[:len(m)][m])):.3g}")
 # in-signal alignment: cross-correlate output with input around the expected lag
