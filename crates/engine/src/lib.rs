@@ -10,6 +10,8 @@ use ort::value::TensorRef;
 
 pub use dsp_core::Denoiser;
 
+pub mod host;
+
 pub struct ModelInfo {
     pub profile: String,
     pub sample_rate: u32,

@@ -8,3 +8,6 @@ license.workspace = true
 dsp-core = { path = "../dsp-core" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22"] }
 hound = "3.5"
+ipc = { path = "../ipc" }
+windows-core.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }

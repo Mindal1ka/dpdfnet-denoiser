@@ -11,6 +11,8 @@ pub struct Opts {
     pub secs: f32,
     pub raw: bool,
     pub comms: bool,
+    /// Write the first channel as float32 WAV.
+    pub out: Option<String>,
 }
 
 pub fn run(endpoint_guid: &str, o: &Opts) -> Result<(), String> {
@@ -42,6 +44,7 @@ pub fn run(endpoint_guid: &str, o: &Opts) -> Result<(), String> {
         let cap: IAudioCaptureClient = client.GetService().map_err(|e| e.to_string())?;
 
         client.Start().map_err(|e| e.to_string())?;
+        let mut rec: Vec<f32> = Vec::new();
         let start = Instant::now();
         let (mut peak, mut sumsq, mut n, mut frames_total, mut silent_pkts, mut pkts) = (0f32, 0f64, 0u64, 0u64, 0u32, 0u32);
         while start.elapsed() < Duration::from_secs_f32(o.secs) {
@@ -56,8 +59,14 @@ pub fn run(endpoint_guid: &str, o: &Opts) -> Result<(), String> {
                 pkts += 1;
                 if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 {
                     silent_pkts += 1;
+                    if o.out.is_some() {
+                        rec.extend(std::iter::repeat_n(0.0, frames as usize));
+                    }
                 } else if bits == 32 {
                     let s = core::slice::from_raw_parts(data as *const f32, frames as usize * ch);
+                    if o.out.is_some() {
+                        rec.extend(s.iter().step_by(ch));
+                    }
                     for &x in s {
                         peak = peak.max(x.abs());
                         sumsq += (x as f64) * (x as f64);
@@ -87,6 +96,15 @@ pub fn run(endpoint_guid: &str, o: &Opts) -> Result<(), String> {
             db(peak as f64),
             db(rms)
         );
+        if let Some(path) = &o.out {
+            let spec = hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+            let mut w = hound::WavWriter::create(path, spec).map_err(|e| format!("{path}: {e}"))?;
+            for v in rec {
+                w.write_sample(v).map_err(|e| e.to_string())?;
+            }
+            w.finalize().map_err(|e| e.to_string())?;
+            println!("wrote {path}");
+        }
     }
     Ok(())
 }

@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+ipc = { path = "../ipc" }
 windows-core.workspace = true
 windows = { workspace = true, features = [
   "Win32_Foundation",

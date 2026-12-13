@@ -16,12 +16,12 @@ use windows_core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interf
 use crate::CLSID;
 
 const IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
-const MODE_DEFAULT: GUID = GUID::from_u128(0xc18e2f7e_933d_4965_b7d1_1eef228d2af3);
+pub const MODE_DEFAULT: GUID = GUID::from_u128(0xc18e2f7e_933d_4965_b7d1_1eef228d2af3);
 
 #[implement(IAudioMediaType)]
-struct MockFormat {
-    ch: u32,
-    rate: f32,
+pub struct MockFormat {
+    pub ch: u32,
+    pub rate: f32,
 }
 
 impl IAudioMediaType_Impl for MockFormat_Impl {
@@ -89,6 +89,10 @@ macro_rules! check {
 }
 
 pub fn run(dll: &str) -> Result<(), String> {
+    // Keep a running system engine out of the passthrough checks.
+    if std::env::var_os("DPDF_IPC_NAMESPACE").is_none() {
+        unsafe { std::env::set_var("DPDF_IPC_NAMESPACE", "Local") };
+    }
     unsafe {
         let module: HMODULE = LoadLibraryW(&HSTRING::from(dll)).map_err(|e| format!("LoadLibrary {dll}: {e}"))?;
         let gco: GetClassObject = core::mem::transmute(GetProcAddress(module, s!("DllGetClassObject")).ok_or("no DllGetClassObject export")?);

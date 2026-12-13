@@ -1,12 +1,15 @@
-//! apo-ctl — M0 tool: install the passthrough APO on a capture endpoint, roll it back, inspect.
+//! apo-ctl — install the APO on a capture endpoint, roll it back, test and inspect it.
 //!
 //!   apo-ctl list
 //!   apo-ctl selftest [--dll PATH]
+//!   apo-ctl linktest IN.wav OUT.wav [--frames 480] [--dll PATH] [--fast]   (APO in-process vs a running engine)
 //!   apo-ctl install --endpoint ID --slot SLOT [--modes default,communications,speech,raw] [--dll PATH] [--no-restart]
 //!   apo-ctl uninstall [--endpoint ID | --all] [--no-restart]
+//!   apo-ctl deploy [--dll PATH] [--no-restart]   (replace the installed DLL only)
+//!   apo-ctl mix 0..1           (denoise amount on every live engine slot)
 //!   apo-ctl gain DB            (audible marker; 0 = off; applied on next stream start)
 //!   apo-ctl status
-//!   apo-ctl capture --endpoint ID [--secs 3] [--raw] [--comms]   (open a stream, report levels)
+//!   apo-ctl capture --endpoint ID [--secs 3] [--raw] [--comms] [--out F.wav]   (open a stream, report levels)
 //!   apo-ctl log [N]
 //!   apo-ctl restart-audio
 //!   apo-ctl protected-dg on|off|show   (HKLM ...\Audio\DisableProtectedAudioDG)
@@ -16,6 +19,7 @@
 
 mod capture;
 mod reg;
+mod linktest;
 mod selftest;
 
 use std::path::{Path, PathBuf};
@@ -74,6 +78,27 @@ fn main() {
             println!("selftest {}", dll.display());
             selftest::run(&dll.to_string_lossy()).map(|_| println!("selftest PASSED"))
         }
+        Some("linktest") => (|| {
+            let dll = opt(&args, "--dll").map(PathBuf::from).unwrap_or_else(default_dll);
+            let frames = opt(&args, "--frames").and_then(|s| s.parse().ok()).unwrap_or(480);
+            let (i, o) = (args.get(1).ok_or("IN.wav")?, args.get(2).ok_or("OUT.wav")?);
+            linktest::run(&dll.to_string_lossy(), i, o, frames, args.iter().any(|a| a == "--fast"))
+        })(),
+        Some("deploy") => (|| {
+            require_admin()?;
+            let src = opt(&args, "--dll").map(PathBuf::from).unwrap_or_else(default_dll);
+            deploy_dll(&src)?;
+            if args.iter().any(|a| a == "--no-restart") { Ok(()) } else { restart_audio() }
+        })(),
+        Some("mix") => (|| {
+            let m: f32 = args.get(1).and_then(|s| s.parse().ok()).filter(|m: &f32| (0.0..=1.0).contains(m)).ok_or("usage: apo-ctl mix 0..1")?;
+            let sh = ipc::os::Shared::open().map_err(|e| format!("engine not running ({e})"))?;
+            for s in &sh.header().slots {
+                s.mix_bits.store(m.to_bits(), core::sync::atomic::Ordering::Relaxed);
+            }
+            println!("mix = {m} on all engine slots");
+            Ok(())
+        })(),
         Some("install") => install(&args),
         Some("uninstall") => uninstall(&args),
         Some("gain") => gain(&args),
@@ -84,6 +109,7 @@ fn main() {
                 secs: opt(&args, "--secs").and_then(|s| s.parse().ok()).unwrap_or(3.0),
                 raw: flag(&args, "--raw"),
                 comms: flag(&args, "--comms"),
+                out: opt(&args, "--out"),
             };
             capture::run(&ep.id, &o)
         })(),

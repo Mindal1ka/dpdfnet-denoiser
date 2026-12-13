@@ -8,6 +8,7 @@
 
 #![allow(non_snake_case)]
 
+mod link;
 mod log;
 mod reg_props;
 
@@ -59,6 +60,8 @@ struct Apo {
     frames: AtomicU64,
     calls: AtomicU64,
     instance: u32,
+    /// Engine link; written only in Lock/UnlockForProcess, used only by APOProcess in between.
+    link: core::cell::UnsafeCell<Option<Box<link::Link>>>,
 }
 
 static NEXT_INSTANCE: AtomicU32 = AtomicU32::new(1);
@@ -87,6 +90,7 @@ impl Apo {
             frames: AtomicU64::new(0),
             calls: AtomicU64::new(0),
             instance: NEXT_INSTANCE.fetch_add(1, Relaxed),
+            link: core::cell::UnsafeCell::new(None),
         });
         let p = Box::into_raw(b);
         unsafe {
@@ -353,11 +357,32 @@ unsafe extern "system" fn cfg_lock(
         s.gain_bits.store(gain.to_bits(), SeqCst);
         s.frames.store(0, SeqCst);
         s.calls.store(0, SeqCst);
-        s.locked.store(true, SeqCst);
         log::line(format_args!(
             "[#{}] LockForProcess: {ch} ch @ {rate} Hz float32, maxFrames in/out {}/{}, bufType in/out {}/{}, test gain {gain_db} dB",
             s.instance, din.u32MaxFrameCount, dout.u32MaxFrameCount, din.Type.0, dout.Type.0
         ));
+        let link_slot = &mut *s.link.get();
+        *link_slot = None;
+        if rate != ipc::SAMPLE_RATE || ch > 2 {
+            log::line(format_args!("[#{}] engine link: format not supported yet ({ch} ch @ {rate} Hz), passthrough", s.instance));
+        } else {
+            let margin = log::read_dword("IpcMarginSamples", 240).min(4800) as usize;
+            match link::Link::connect(ch, din.u32MaxFrameCount as usize, margin) {
+                Ok(l) => {
+                    log::line(format_args!(
+                        "[#{}] engine link: slot {} session {}, output delay {} samples, total latency {:.1} ms",
+                        s.instance,
+                        l.slot(),
+                        l.session(),
+                        l.delay,
+                        (l.delay as f64 + ipc::MODEL_LAG as f64) / rate as f64 * 1e3
+                    ));
+                    *link_slot = Some(Box::new(l));
+                }
+                Err(e) => log::line(format_args!("[#{}] engine link: {e}; passthrough", s.instance)),
+            }
+        }
+        s.locked.store(true, SeqCst);
         S_OK
     }
 }
@@ -374,6 +399,12 @@ unsafe extern "system" fn cfg_unlock(this: *mut c_void) -> HRESULT {
             s.calls.load(SeqCst),
             s.frames.load(SeqCst)
         ));
+        if let Some(l) = (*s.link.get()).take() {
+            log::line(format_args!(
+                "[#{}] engine link closed: wet {} / dry {} samples, {} underrun calls",
+                s.instance, l.wet, l.dry, l.underruns
+            ));
+        }
         S_OK
     }
 }
@@ -405,6 +436,26 @@ unsafe extern "system" fn rt_process(
         let n = frames as usize * ch;
         let src = i.pBuffer as *const f32;
         let dst = o.pBuffer as *mut f32;
+
+        if let Some(l) = (*s.link.get()).as_deref_mut() {
+            if !dst.is_null() {
+                let silent = i.u32BufferFlags == BUFFER_SILENT || src.is_null();
+                l.process(if silent { core::ptr::null() } else { src }, ch.max(1), frames as usize);
+                let gain = f32::from_bits(s.gain_bits.load(Relaxed));
+                let m = &l.mono_out;
+                for k in 0..(frames as usize).min(m.len()) {
+                    let v = m[k] * gain;
+                    for c in 0..ch {
+                        *dst.add(k * ch + c) = v;
+                    }
+                }
+                o.u32BufferFlags = BUFFER_VALID;
+                o.u32ValidFrameCount = frames;
+                s.frames.fetch_add(frames as u64, Relaxed);
+                s.calls.fetch_add(1, Relaxed);
+                return;
+            }
+        }
 
         if i.u32BufferFlags == BUFFER_SILENT || src.is_null() {
             if !dst.is_null() {

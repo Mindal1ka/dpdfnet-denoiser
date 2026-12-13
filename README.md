@@ -5,12 +5,15 @@ Real-time microphone noise suppression for Windows, built on
 It plugs into your existing microphone as an Audio Processing Object (APO), the way Soundpad
 and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 
-> Status: **M1**.
+> Status: **M2**.
 > - M0: a passthrough APO is loaded by the Windows audio engine on a real microphone
 >   (unsigned, Windows 11 26300); EFX also sees RAW streams.
 > - M1: the Rust streaming engine matches Ceva's `dpdfnet.StreamEnhancer` to 1.5e-7
 >   (-134 dB) on both 48 kHz models; one thread, RTF 0.12 (dpdfnet2) / 0.32 (dpdfnet8).
->   Not wired into the APO yet.
+> - M2: the APO streams the mic to `denoiser-engine` over shared memory and plays back the
+>   enhanced signal in real time inside `audiodg.exe`, on default and RAW streams (EFX slot).
+>   65 ms total latency (40 ms of it is the model). If the engine is missing, late or dies, the
+>   APO falls back to its own time-aligned dry signal, so audio never stops or jumps.
 
 ## Layout
 
@@ -19,7 +22,9 @@ and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 | `crates/dsp-core` | streaming STFT/ISTFT (Vorbis window, 50 % overlap) around a `SpectralModel`; no allocation per hop |
 | `crates/engine` | DPDFNet via ONNX Runtime (`ort`, loaded dynamically), `denoise-wav` CLI |
 | `crates/apo` | `denoiser_apo.dll`, the COM APO loaded by `audiodg.exe` (hand-written vtables, aggregation-safe, no allocation on the real-time path) |
-| `crates/apo-ctl` | CLI: self-test, install on an endpoint with backup, uninstall/rollback, diagnostics |
+| `crates/ipc` | shared-memory layout between APO and engine: 8 slots, lock-free rings, session handshake, heartbeats |
+| `crates/engine` → `denoiser-engine` | serves every APO instance with its own denoiser, MMCSS "Pro Audio" thread |
+| `crates/apo-ctl` | CLI: self-test, link test, install on an endpoint with backup, uninstall/rollback, diagnostics |
 
 ## Build
 
@@ -38,6 +43,24 @@ Download from [Ceva-IP/DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet/tree/main
 ```
 
 `tools/m1/` holds the reference comparison (`pip install dpdfnet`, then `ref.py` / `cmp.py`).
+
+## Live test (elevated PowerShell)
+
+The engine creates its section in `Global\`, so it must run elevated (later: as a service).
+
+```powershell
+cd target\release
+.\apo-ctl.exe install --endpoint <id> --slot efx --modes default,communications,speech,raw
+.\denoiser-engine.exe --model ..\..\models\dpdfnet2_48khz_hr.onnx --ort C:\path\to\onnxruntime.dll
+.\apo-ctl.exe restart-audio      # streams connect to the engine when they start
+.\apo-ctl.exe mix 0              # 0..1, live A/B between dry and denoised
+.\apo-ctl.exe capture --endpoint <id> --raw --secs 5 --out raw.wav
+```
+
+Without elevation, `DPDF_IPC_NAMESPACE=Local` runs both ends in one session:
+`apo-ctl linktest noisy.wav out.wav` loads the APO DLL in-process and plays a file through a
+running engine at real-time pace; `tools/m2/check.py` verifies every 10 ms block is either
+bit-exact engine output or the aligned dry fallback.
 
 ## M0 test (elevated PowerShell)
 

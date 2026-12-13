@@ -31,6 +31,9 @@ pub fn line(args: Arguments<'_>) {
         args
     );
     unsafe { OutputDebugStringW(&HSTRING::from(format!("[denoiser-apo] {msg}"))) };
+    if std::env::var_os("DPDF_APO_LOG_STDERR").is_some() {
+        eprint!("[apo] {msg}");
+    }
 
     let truncate = std::fs::metadata(LOG_PATH).map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false);
     let file = std::fs::OpenOptions::new()
@@ -53,18 +56,24 @@ pub fn process_desc() -> String {
 /// `HKLM\SOFTWARE\Denoiser\TestGainDb` (REG_DWORD, read as signed): an audible marker that
 /// proves our APO is in the signal path. 0 dB when absent.
 pub fn read_test_gain_db() -> i32 {
+    (read_dword("TestGainDb", 0) as i32).clamp(-60, 20)
+}
+
+/// A DWORD under `HKLM\SOFTWARE\Denoiser`, or `default`.
+pub fn read_dword(name: &str, default: u32) -> u32 {
+    let name = HSTRING::from(name);
     let mut v: u32 = 0;
     let mut cb = size_of::<u32>() as u32;
     let r = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
             w!(r"SOFTWARE\Denoiser"),
-            w!("TestGainDb"),
+            &name,
             RRF_RT_REG_DWORD,
             None,
             Some(&mut v as *mut u32 as *mut _),
             Some(&mut cb),
         )
     };
-    if r.is_ok() { (v as i32).clamp(-60, 20) } else { 0 }
+    if r.is_ok() { v } else { default }
 }

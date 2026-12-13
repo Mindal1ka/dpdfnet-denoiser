@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ipc = { path = "../ipc" }
+hound = "3.5"
 windows-core.workspace = true
 windows = { workspace = true, features = [
   "Win32_Foundation",
