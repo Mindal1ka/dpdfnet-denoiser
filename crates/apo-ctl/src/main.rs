@@ -7,6 +7,7 @@
 //!   apo-ctl install --endpoint ID --slot SLOT [--modes default,communications,speech,raw] [--dll PATH] [--no-restart]
 //!   apo-ctl uninstall [--endpoint ID | --all] [--no-restart]
 //!   apo-ctl deploy [--dll PATH] [--no-restart]   (replace the installed DLL only)
+//!   apo-ctl register [--dll PATH]   (register the COM class/APO only; used by the setup)
 //!   apo-ctl mix 0..1           (denoise amount on every live engine slot)
 //!   apo-ctl slot N on|off      (switch one live slot's processing, as the app does per microphone)
 //!   apo-ctl gain DB            (audible marker; 0 = off; applied on next stream start)
@@ -37,7 +38,9 @@ const MMDEV_CAPTURE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevice
 const FX_KEY: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}";
 const MODES_KEY: &str = "{d3993a3f-99c2-4402-b5ec-a92a0367664b}";
 const OUR_KEY: &str = r"SOFTWARE\Denoiser";
-const INSTALL_DIR: &str = r"C:\Program Files\Denoiser";
+/// Where a development build deploys the DLL. An installed copy (a `.installed` marker next to
+/// apo-ctl.exe, written by the setup) uses the DLL in its own folder instead.
+const DEV_INSTALL_DIR: &str = r"C:\Program Files\Denoiser";
 const DATA_DIR: &str = r"C:\ProgramData\Denoiser";
 const LOG_PATH: &str = r"C:\ProgramData\Denoiser\apo.log";
 const ABSENT: &str = "__absent";
@@ -85,6 +88,14 @@ fn main() {
             let frames = opt(&args, "--frames").and_then(|s| s.parse().ok()).unwrap_or(480);
             let (i, o) = (args.get(1).ok_or("IN.wav")?, args.get(2).ok_or("OUT.wav")?);
             linktest::run(&dll.to_string_lossy(), i, o, frames, args.iter().any(|a| a == "--fast"))
+        })(),
+        Some("register") => (|| {
+            // register the COM class / APO for the DLL (in place for an installed copy), no endpoints
+            require_admin()?;
+            let src = opt(&args, "--dll").map(PathBuf::from).unwrap_or_else(default_dll);
+            let dll = deploy_dll(&src)?;
+            prepare_data_dir()?;
+            register_com(&dll)
         })(),
         Some("deploy") => (|| {
             require_admin()?;
@@ -149,6 +160,18 @@ fn opt(args: &[String], name: &str) -> Option<String> {
 }
 fn flag(args: &[String], name: &str) -> bool {
     args.iter().any(|a| a == name)
+}
+
+fn installed_copy() -> bool {
+    std::env::current_exe().map(|e| e.with_file_name(".installed").exists()).unwrap_or(false)
+}
+
+fn install_dir() -> PathBuf {
+    if installed_copy() {
+        std::env::current_exe().unwrap_or_default().parent().map(Path::to_path_buf).unwrap_or_default()
+    } else {
+        PathBuf::from(DEV_INSTALL_DIR)
+    }
 }
 
 fn default_dll() -> PathBuf {
@@ -436,8 +459,13 @@ fn uninstall(args: &[String]) -> reg::Res<()> {
 }
 
 fn deploy_dll(src: &Path) -> reg::Res<PathBuf> {
-    std::fs::create_dir_all(INSTALL_DIR).map_err(|e| format!("{INSTALL_DIR}: {e}"))?;
-    let dst = Path::new(INSTALL_DIR).join("denoiser_apo.dll");
+    let dir = install_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dst = dir.join("denoiser_apo.dll");
+    if src.canonicalize().ok() == dst.canonicalize().ok() {
+        println!("DLL in place: {}", dst.display());
+        return Ok(dst);
+    }
     if std::fs::copy(src, &dst).is_err() {
         // audiodg may hold the old DLL: rename it out of the way (allowed while mapped), then copy.
         let old = dst.with_extension(format!("dll.old-{}", std::process::id()));
@@ -487,7 +515,7 @@ fn register_com(dll: &Path) -> reg::Res<()> {
 fn unregister_com() -> reg::Res<()> {
     reg::delete_tree(HKEY_LOCAL_MACHINE, &format!(r"SOFTWARE\Classes\CLSID\{CLSID_STR}"))?;
     reg::delete_tree(HKEY_LOCAL_MACHINE, &format!(r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{CLSID_STR}"))?;
-    println!("COM class and APO registration removed (DLL left in {INSTALL_DIR})");
+    println!("COM class and APO registration removed (DLL left in {})", install_dir().display());
     Ok(())
 }
 
@@ -571,7 +599,7 @@ fn status() -> reg::Res<()> {
     println!("COM registration: {}", com.unwrap_or("<not registered>".into()));
     println!("TestGainDb: {} dB", read_gain_db());
     let sig = Command::new("powershell")
-        .args(["-NoProfile", "-Command", &format!("(Get-AuthenticodeSignature '{INSTALL_DIR}\\denoiser_apo.dll').Status")])
+        .args(["-NoProfile", "-Command", &format!("(Get-AuthenticodeSignature '{}').Status", install_dir().join("denoiser_apo.dll").display())])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>DPDFNet Denoiser</title>
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<aside class="side" data-tauri-drag-region>
+  <img class="logo" src="app-icon.png" alt="">
+  <h2>DPDFNet Denoiser</h2>
+  <div class="tag">Шумоподавление микрофона</div>
+  <div><span class="ver" id="ver">v</span></div>
+  <div class="wave"><svg viewBox="0 0 272 70" preserveAspectRatio="none"><path class="noisy" id="noisy"/><path class="clean" id="clean"/><path class="glint" id="glint"/></svg></div>
+  <ol class="steps" id="steps"></ol>
+</aside>
+
+<div class="main">
+  <div class="titlebar" data-tauri-drag-region>
+    <button id="min" title="Свернуть"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+    <button id="x" class="x" title="Закрыть"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10" stroke="currentColor"/></svg></button>
+  </div>
+
+  <!-- install: folder -->
+  <section class="page" id="p-path">
+    <h1>Куда установить</h1>
+    <p class="lead">Шумодав встроится прямо в микрофон, и чистый звук получат все приложения: Discord, Zoom, OBS, браузер.</p>
+    <div class="body">
+      <div class="card banner" id="existing" style="display:none">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3.5v3h-3"/></svg>
+        <div><b id="ex-title">Уже установлен</b><span>Обновим его в той же папке. Настройки и микрофоны сохранятся.</span></div>
+      </div>
+      <div class="label">Папка программы</div>
+      <div class="pathbox">
+        <label class="field">
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 6A1.5 1.5 0 0 1 4 4.5h3.6l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.8V15A1.5 1.5 0 0 1 16 16.5H4A1.5 1.5 0 0 1 2.5 15z"/></svg>
+          <input id="path" spellcheck="false">
+        </label>
+        <button class="btn" id="browse">Обзор…</button>
+      </div>
+      <div class="hint" id="hint"></div>
+      <div class="features">
+        <div class="feature"><div class="ic"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="7" y="2.5" width="6" height="10" rx="3"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5"/></svg></div>
+          <div><b>Без виртуальных кабелей</b><span>Встраивается в сам микрофон как эффект Windows</span></div></div>
+        <div class="feature"><div class="ic"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M11 2.5 4.5 11H10l-1 6.5L15.5 9H10z"/></svg></div>
+          <div><b>Лёгкий</b><span>Нейросеть DPDFNet на процессоре, около 1% нагрузки</span></div></div>
+        <div class="feature"><div class="ic"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10.5 8 14.5 16 5.5"/></svg></div>
+          <div><b>Удаляется начисто</b><span>Настройки микрофонов вернутся как были</span></div></div>
+      </div>
+    </div>
+    <div class="foot"><button class="btn" data-close>Отмена</button><button class="btn primary" id="to-opts">Далее</button></div>
+  </section>
+
+  <!-- install: options -->
+  <section class="page" id="p-opts">
+    <h1 style="margin-bottom:16px">Параметры</h1>
+    <div class="body">
+      <div class="card opt">
+        <div class="grow"><b>Запускать вместе с Windows</b><p>Шумодав работает, пока запущено приложение: оно тихо живёт в трее.</p></div>
+        <label class="switch"><input type="checkbox" id="autostart" checked><span></span></label>
+      </div>
+      <div class="card opt">
+        <div class="grow"><b>Ярлык на рабочем столе</b><p>В меню «Пуск» ярлык появится в любом случае.</p></div>
+        <label class="switch"><input type="checkbox" id="desktop"><span></span></label>
+      </div>
+      <div class="label" style="margin-top:20px">Встроить в микрофоны</div>
+      <div class="mics" id="mics"></div>
+    </div>
+    <div class="note"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 2.5 3.5 5v4.5c0 4 2.8 6.9 6.5 8 3.7-1.1 6.5-4 6.5-8V5z"/></svg>
+      <span>Windows один раз спросит права администратора. Звук на секунду пропадёт, пока перезапускается аудиослужба.</span></div>
+    <div class="foot"><button class="btn" id="back-path">Назад</button><button class="btn primary" id="install">
+      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 2.5 3.5 5v4.5c0 4 2.8 6.9 6.5 8 3.7-1.1 6.5-4 6.5-8V5z"/></svg><span id="install-label">Установить</span></button></div>
+  </section>
+
+  <!-- uninstall: confirm -->
+  <section class="page" id="p-confirm">
+    <h1>Удалить DPDFNet Denoiser?</h1>
+    <p class="lead">Шумодав уберётся из всех микрофонов, их настройки вернутся как были. Звук на секунду пропадёт, пока перезапускается аудиослужба.</p>
+    <div class="body">
+      <div class="checkline" id="rmdata"><div class="check"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.5 6.2 5 8.5l4.5-5"/></svg></div>
+        <div><b>Удалить и мои настройки</b><div class="faint" style="font-size:12.5px">Сила подавления, выбор модели, журнал драйвера и резервные копии настроек микрофонов</div></div></div>
+    </div>
+    <div class="foot"><button class="btn" data-close>Отмена</button><button class="btn danger" id="uninstall">Удалить</button></div>
+  </section>
+
+  <!-- progress -->
+  <section class="page" id="p-run">
+    <div class="center">
+      <h1 id="run-title">Устанавливаю</h1>
+      <div class="pct"><span id="pct">0</span><small>%</small></div>
+      <div class="bar"><b id="bar"></b></div>
+      <div class="step-text" id="step">…</div>
+    </div>
+  </section>
+
+  <!-- done -->
+  <section class="page" id="p-done">
+    <div class="center">
+      <div class="big-ic ok pop"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path class="tick" d="M5 12.5 10 17.5 19 7"/></svg></div>
+      <h1 id="done-title">Готово</h1>
+      <p class="lead" id="done-text"></p>
+      <div class="checkline sel" id="launch"><div class="check"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.5 6.2 5 8.5l4.5-5"/></svg></div><b>Запустить DPDFNet Denoiser</b></div>
+    </div>
+    <div class="foot"><button class="btn primary" id="finish">Закрыть</button></div>
+  </section>
+
+  <!-- error -->
+  <section class="page" id="p-err">
+    <div class="center">
+      <div class="big-ic bad pop"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 7v6M12 16.5v.5"/></svg></div>
+      <h1>Не получилось</h1>
+      <p class="err-text" id="err"></p>
+    </div>
+    <div class="foot"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="retry">Попробовать ещё раз</button></div>
+  </section>
+</div>
+<script src="setup.js"></script>
+</body>
+</html>

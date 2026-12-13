@@ -5,7 +5,7 @@ Real-time microphone noise suppression for Windows, built on
 It plugs into your existing microphone as an Audio Processing Object (APO), the way Soundpad
 and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 
-> Status: **M4**.
+> Status: **M3 + M4**.
 > - M0: a passthrough APO is loaded by the Windows audio engine on a real microphone
 >   (unsigned, Windows 11 26300); EFX also sees RAW streams.
 > - M1: the Rust streaming engine matches Ceva's `dpdfnet.StreamEnhancer` to 1.5e-7
@@ -17,6 +17,9 @@ and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 > - M4: tray app (Tauri 2) hosts the engine without admin rights: audiodg creates the shared
 >   section, the app attaches. Flyout above the tray, main window, per-mic install, autostart.
 >   With the app closed or denoising off, the mic passes through with no added latency.
+>   Each microphone has its own switch, strength and meters (protocol v3).
+> - M3: one-file installer with its own UI: folder choice, autostart, which mics to embed into,
+>   one UAC prompt; listed in Windows «Apps» with an uninstaller that restores every mic.
 
 ## Layout
 
@@ -29,6 +32,7 @@ and Equalizer APO do: no virtual audio cable, every app gets the clean signal.
 | `crates/engine` → `denoiser-engine` | serves every APO instance with its own denoiser, MMCSS "Pro Audio" thread |
 | `crates/app` → `dpdfnet-denoiser.exe` | tray app: flyout + window (plain HTML/CSS/JS in `ui/`), engine thread, settings |
 | `crates/apo-ctl` | CLI: self-test, link test, install on an endpoint with backup, uninstall/rollback, diagnostics |
+| `crates/setup` → `dpdfnet-setup.exe` | installer/uninstaller (Tauri); the program files are packed into it at build time |
 
 ## Build
 
@@ -47,6 +51,20 @@ Download from [Ceva-IP/DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet/tree/main
 ```
 
 `tools/m1/` holds the reference comparison (`pip install dpdfnet`, then `ref.py` / `cmp.py`).
+
+## Installer
+
+```powershell
+powershell -File tools\build-installer.ps1 -Ort C:\path\to\onnxruntime.dll
+# -> dist\DPDFNet-Denoiser-Setup-<version>.exe
+```
+
+The setup runs as the user and asks for admin rights once, when you press «Установить». It
+installs to the chosen folder (default `C:\Program Files\DPDFNet Denoiser`), locks that folder
+to admin-only writes (the audio engine loads the APO DLL from it), registers the APO in place,
+embeds it into the mics you picked, adds a Start menu shortcut and an «Apps» entry, and
+optionally autostart. Running it again updates in place. `uninstall.exe` (also behind
+«Apps» → Uninstall) restores every microphone, removes the files and, if asked, the settings.
 
 ## Run the app
 

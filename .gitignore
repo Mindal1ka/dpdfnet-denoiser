@@ -2,3 +2,5 @@
 *.pdb
 /models
 /crates/app/gen
+/dist
+/crates/setup/gen

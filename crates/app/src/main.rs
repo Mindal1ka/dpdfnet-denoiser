@@ -657,7 +657,8 @@ fn main() {
             }
 
             // a second launch signals us to show the main window or the flyout
-            for (name, flyout) in [(w!("Local\\DpdfDenoiser.ui.show"), false), (w!("Local\\DpdfDenoiser.ui.flyout"), true)] {
+            // ... and the setup signals ".quit" before replacing or removing our files
+            for (name, what) in [(w!("Local\\DpdfDenoiser.ui.show"), 0), (w!("Local\\DpdfDenoiser.ui.flyout"), 1), (w!("Local\\DpdfDenoiser.ui.quit"), 2)] {
                 let h = handle.clone();
                 let name = windows_core::HSTRING::from(unsafe { name.to_string() }.unwrap_or_default());
                 std::thread::spawn(move || unsafe {
@@ -665,7 +666,11 @@ fn main() {
                     loop {
                         WaitForSingleObject(ev, INFINITE);
                         let h2 = h.clone();
-                        let _ = h.run_on_main_thread(move || if flyout { toggle_flyout(&h2) } else { show_main(&h2) });
+                        let _ = h.run_on_main_thread(move || match what {
+                            0 => show_main(&h2),
+                            1 => toggle_flyout(&h2),
+                            _ => h2.exit(0),
+                        });
                     }
                 });
             }
